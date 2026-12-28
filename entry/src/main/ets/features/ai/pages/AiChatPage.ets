@@ -17,6 +17,7 @@ import { AiConversationStore } from '../repository/AiConversationStore'
 import { AiPerformanceCard } from '../components/AiPerformanceCard'
 import { AiMarkdownText } from '../components/AiMarkdownText'
 import { AiEmptyState, AiHistoryPanel, AiInputToolbar } from '../components/AiChatSections'
+import { PerformanceDataSource } from '../../../common/datasource/PerformanceDataSource'
 import { WindowImmersiveUtil } from '../../../common/WindowImmersiveUtil'
 import { ResponsiveLayout } from '../../../common/ResponsiveLayout'
 import { CityRepository } from '../../../repository/CityRepository'
@@ -29,6 +30,7 @@ interface AiRetryPopupState {
 
 @Component
 export struct AiChatPage {
+  private messageDataSource: PerformanceDataSource<AiChatMessageVO> = new PerformanceDataSource<AiChatMessageVO>()
   private messageScroller: Scroller = new Scroller()
   private pendingCards: AiPerformanceCardVO[] = []
   private previousKeyboardAvoidMode: KeyboardAvoidMode = KeyboardAvoidMode.OFFSET
@@ -229,7 +231,7 @@ export struct AiChatPage {
   @Builder
   private MessageList() {
     List({ scroller: this.messageScroller, space: 14 }) {
-      ForEach(this.messages, (item: AiChatMessageVO) => {
+      LazyForEach(this.messageDataSource, (item: AiChatMessageVO) => {
         ListItem() {
           this.MessageItem(item)
         }
@@ -449,7 +451,9 @@ export struct AiChatPage {
       assistantId, 'assistant', '', [], AiChatStatus.STREAMING, this.contextProjectId, this.contextSessionId)
     this.pendingCards = []
     this.suggestedPrompts = []
-    this.messages = this.messages.concat([userMessage, assistantMessage])
+    const additions: AiChatMessageVO[] = [userMessage, assistantMessage]
+    this.messages = this.messages.concat(additions)
+    this.messageDataSource.appendData(additions)
     this.status = AiChatStatus.STREAMING
     this.followLatest = true
     this.lastFailedText = value
@@ -469,8 +473,7 @@ export struct AiChatPage {
     const requestSessionId: string = assistant.requestContextSessionId
     const replacement: AiChatMessageVO = new AiChatMessageVO(
       assistant.id, 'assistant', '', [], AiChatStatus.STREAMING, requestProjectId, requestSessionId)
-    this.messages = this.messages.map((item: AiChatMessageVO, index: number): AiChatMessageVO =>
-      index === assistantIndex ? replacement : item)
+    this.replaceMessage(assistantIndex, replacement)
     this.contextProjectId = requestProjectId
     this.contextSessionId = requestSessionId
     this.pendingCards = []
@@ -566,11 +569,9 @@ export struct AiChatPage {
     this.pendingCards = []
     this.suggestedPrompts = []
     if (assistantIndex >= 0) {
-      this.messages = this.messages.map((item: AiChatMessageVO, index: number): AiChatMessageVO => {
-        if (index !== assistantIndex) return item
-        return new AiChatMessageVO(item.id, item.role, item.content, item.cards, AiChatStatus.STOPPED,
-          item.requestContextProjectId, item.requestContextSessionId)
-      })
+      const item: AiChatMessageVO = this.messages[assistantIndex]
+      this.replaceMessage(assistantIndex, new AiChatMessageVO(item.id, item.role, item.content, item.cards,
+        AiChatStatus.STOPPED, item.requestContextProjectId, item.requestContextSessionId))
     }
     this.status = AiChatStatus.STOPPED
     this.currentUpdateTime = Date.now()
@@ -619,8 +620,25 @@ export struct AiChatPage {
   }
 
   private updateMessage(messageId: string, updater: (item: AiChatMessageVO) => AiChatMessageVO): void {
-    this.messages = this.messages.map((item: AiChatMessageVO): AiChatMessageVO =>
-      item.id === messageId ? updater(item) : item)
+    for (let index: number = this.messages.length - 1; index >= 0; index--) {
+      const item: AiChatMessageVO = this.messages[index]
+      if (item.id === messageId) {
+        this.replaceMessage(index, updater(item))
+        return
+      }
+    }
+  }
+
+  private replaceMessage(index: number, item: AiChatMessageVO): void {
+    const messages: AiChatMessageVO[] = this.messages.slice()
+    messages[index] = item
+    this.messages = messages
+    this.messageDataSource.updateData(index, item)
+  }
+
+  private replaceMessages(messages: AiChatMessageVO[]): void {
+    this.messages = messages
+    this.messageDataSource.setData(messages)
   }
 
   private buildSuggestedPrompts(cards: AiPerformanceCardVO[]): string[] {
@@ -866,7 +884,7 @@ export struct AiChatPage {
     this.currentConversationId = conversation.id
     this.currentCreateTime = conversation.createTime
     this.currentUpdateTime = conversation.updateTime
-    this.messages = conversation.messages
+    this.replaceMessages(conversation.messages)
     this.contextProjectId = conversation.contextProjectId
     this.contextSessionId = conversation.contextSessionId
     this.searchContext = conversation.searchContext
@@ -891,7 +909,7 @@ export struct AiChatPage {
     this.currentConversationId = ''
     this.currentCreateTime = 0
     this.currentUpdateTime = 0
-    this.messages = []
+    this.replaceMessages([])
     this.contextProjectId = ''
     this.contextSessionId = ''
     this.searchContext = new AiSearchContext()
@@ -922,7 +940,7 @@ export struct AiChatPage {
       this.currentConversationId = active.id
       this.currentCreateTime = active.createTime
       this.currentUpdateTime = active.updateTime
-      this.messages = active.messages
+      this.replaceMessages(active.messages)
       this.contextProjectId = active.contextProjectId
       this.contextSessionId = active.contextSessionId
       this.searchContext = active.searchContext

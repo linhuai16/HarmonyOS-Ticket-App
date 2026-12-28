@@ -15,6 +15,14 @@ export class PerformanceDataSource<T> implements IDataSource {
     this.notifyDataReload()
   }
 
+  updateData(index: number, item: T): void {
+    if (index < 0 || index >= this.data.length) return
+    this.data[index] = item
+    this.listeners.forEach((listener: DataChangeListener) => {
+      listener.onDataChange(index)
+    })
+  }
+
   appendData(items: T[]): void {
     items.forEach((item: T) => {
       this.data.push(item)
